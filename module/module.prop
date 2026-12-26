@@ -1,6 +1,6 @@
 id=android-tproxy-gateway
 name=Android TPROXY Gateway
-version=v1.0.1
-versionCode=101
+version=v1.0.2
+versionCode=102
 author=Topalishro12
 description=Autonomous 24/7 LTE/Wi-Fi TPROXY gateway powered by sing-box with DoH, AdGuard blocking, MetaCubeXD panel, and Kill-Switch for Magisk, KernelSU, and APatch.

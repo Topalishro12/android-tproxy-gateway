@@ -1,60 +1,165 @@
-# android-tproxy-gateway
+# Android TPROXY Gateway
 
-Универсальный модуль для **Magisk / KernelSU / APatch**, превращающий рутованный Android-смартфон в автономный 24/7 LTE-роутер на базе **`sing-box`** в режиме **`TPROXY`** (работает без внешнего прокси-сервера и без `routing_mark`).
+Модуль для Magisk, KernelSU и APatch, который превращает рутованный Android-смартфон в автономный 24/7 LTE-роутер на базе `sing-box` в режиме `TPROXY`.
 
----
+Модуль перехватывает трафик клиентов с точки доступа Wi-Fi и USB-модема, скрывает факт раздачи от мобильного оператора, шифрует DNS-запросы, блокирует рекламу на уровне всей сети и предоставляет локальную веб-панель мониторинга.
 
-## Что делает модуль
+## Возможности
 
-- Перехватывает **только клиентский трафик** в `mangle PREROUTING` (`TPROXY_LAN`) и перенаправляет DNS клиентов в `nat PREROUTING` (`DNS_LAN`) — исходящие пакеты самого смартфона и `sing-box` идут штатно через `netd` (`fwmark 0x0/0xffff`).
-- Автоматически генерирует `/data/adb/tproxy-gateway/config.json` при каждом `router.sh start`, проверяет его через `sing-box check`, перезапускает `sing-box` с `GOMEMLIMIT="$GO_MEM_LIMIT"` и выставляет `oom_score_adj = -900`.
-- Шифрованный **DoH** (`quad9` / `yandex` / `cloudflare`), `strategy: "ipv4_only"`, `cache_capacity: 4096`.
-- Блокировка рекламы через бинарный **`adguard.srs`** (`NXDOMAIN` в DNS, `reject` в `route`) с приоритетом **`whitelist.txt`** выше `adguard`.
-- Встроенная веб-панель **MetaCubeXD** на `0.0.0.0:9090/ui/` с 16-символьным `CLASH_SECRET`.
-- Kill-Switch (`GW_FORWARD` / `GW_FORWARD6`) и блокировка внешних подключений к `CLASH_PORT` и `DNS_PORT` (`GW_INPUT` / `GW_INPUT6`) для `ccmni+ rmnet+ seth_lte+ wwan+ pdp+` (плюс `tun+` для `GW_INPUT*`) и динамически найденных `default`-интерфейсов из `ip route show table all`.
-- Сторожевой скрипт `watchdog.sh`: проверяет живость `sing-box`, наличие цепочки `TPROXY_LAN` в `mangle` (восстанавливает после сброса `netd`) и размер логов (`LOG_MAX_KB`).
+* **Маскировка раздачи без патчей ядра.** Клиентский TCP и UDP трафик перенаправляется в локальный `sing-box` через `TPROXY`. Исходящие соединения открываются от имени самого телефона, поэтому наружу пакеты уходят с родным `TTL = 64` даже на ядрах без поддержки `xt_HL`. Дополнительно при запуске отключаются DUN APN и аппаратный оффлоад раздачи.
+* **Жёсткий Kill-Switch (IPv4 и IPv6).** Прямой `FORWARD` на мобильные интерфейсы полностью закрыт. Если `sing-box` остановится или клиент попытается отправить пакет в обход прокси (включая ICMP и IPv6), трафик блокируется, исключая утечки с `TTL = 63`.
+* **Полная совместимость с VPN на самом телефоне.** По умолчанию шлюз работает в режиме `direct` и не перехватывает трафик самого хоста (не используются `PROXY_SELF` и `routing_mark`). Благодаря этому модуль не конфликтует с системным `netd` и позволяет включить на роутере любой VPN-клиент (Amnezia, v2rayNG, NekoBox, WireGuard и другие), автоматически пуская через него трафик всех подключённых устройств.
+* **Шифрованный DNS и блокировка рекламы.** Запросы клиентов на 53-й порт перехватываются и резолвятся через DoH (Quad9, Яндекс или Cloudflare на выбор) в режиме `ipv4_only` с локальным кэшем на 4096 записей. Реклама отсекается локальной бинарной базой `adguard.srs` (`NXDOMAIN` + `reject`), а исключения настраиваются через `whitelist.txt`.
+* **Веб-панель MetaCubeXD.** Интерфейс управления и просмотра соединений в реальном времени доступен в локальной сети на порту `9090`. При первой установке генерируется случайный пароль, а доступ к портам `9090` и `1053` со стороны мобильной сети и `tun+` закрыт фаерволом.
+* **Автономная работа 24/7.** Процесс `sing-box` запускается с ограничением памяти Go (`GOMEMLIMIT`) и защитой от системного OOM Killer (`oom_score_adj = -900`). Фоновый `watchdog` следит за состоянием процесса, ротирует логи и автоматически восстанавливает правила `iptables`, если их сбросит Android `netd`.
 
----
+## Как это работает
 
-## `settings.conf`
-
-Расположение: `/data/adb/tproxy-gateway/settings.conf`.
-
-| Переменная | По умолчанию | Описание |
-| --- | --- | --- |
-| `TPROXY_PORT` | `"12345"` | Порт `tproxy` на `127.0.0.1`. |
-| `DNS_PORT` | `"1053"` | Порт `dns-in` на `0.0.0.0`. |
-| `CLASH_PORT` | `"9090"` | Порт `clash_api` / MetaCubeXD. |
-| `CLASH_SECRET` | `""` | Случайный 16-символьный пароль (генерируется в `customize.sh`). |
-| `DOH_PROVIDER` | `"quad9"` | `quad9` \| `yandex` \| `cloudflare`. |
-| `ENABLE_KILLSWITCH` | `"1"` | `1` — включить `GW_FORWARD` / `GW_FORWARD6` (`DROP` на WAN). |
-| `BLOCK_EXTERNAL_PORTS` | `"1"` | `1` — включить `GW_INPUT` / `GW_INPUT6` (`DROP` `CLASH_PORT`, `DNS_PORT` с WAN и `tun+`). |
-| `GO_MEM_LIMIT` | `"96MiB"` | Лимит памяти `GOMEMLIMIT` для `sing-box`. |
-| `LOG_LEVEL` | `"error"` | Уровень логирования `sing-box`. |
-| `LOG_MAX_KB` | `"512"` | Максимальный размер логов перед обрезкой (КБ). |
-| `WATCHDOG_INTERVAL` | `"30"` | Интервал проверок `watchdog.sh` (сек.). |
-
----
-
-## `whitelist.txt`
-
-По умолчанию включает `connectivitycheck.gstatic.com` и домены Google Gemini / AI Studio (`gemini.google.com`, `aistudio.google.com`, `generativelanguage.googleapis.com` и др.).
-
----
-
-## Управление
-
-```bash
-ROUTER=/data/adb/modules/android-tproxy-gateway/scripts/router.sh
-
-su -c "sh $ROUTER start"     # Генерация config.json, check, перезапуск sing-box, правила, watchdog
-su -c "sh $ROUTER stop"      # Остановка процессов, удаление всех цепочек и ip rule table 100
-su -c "sh $ROUTER restart"   # Полный перезапуск
-su -c "sh $ROUTER status"    # Статус процессов, oom_score_adj, WAN, цепочек и хвост лога
+```text
+Клиенты (ноутбук, телефон)
+   │  Wi-Fi hotspot / USB-модем
+   ▼
+iptables (PREROUTING)
+   ├─ порт 53 (DNS) ──► nat DNS_LAN ──► sing-box dns-in (1053) ──► whitelist / adguard.srs ──► DoH
+   ├─ TCP / UDP ──────► mangle TPROXY_LAN ──► sing-box tproxy (12345) ──► direct (TTL = 64)
+   └─ всё остальное ──► filter GW_FORWARD / GW_FORWARD6 ──► DROP (Kill-Switch)
+   │
+   ▼
+Сетевой стек Android (netd) ──► [опционально: VPN-приложение на роутере] ──► LTE (WAN)
 ```
 
----
+В отличие от универсальных прокси-комбайнов вроде `box_for_root`, этот модуль сознательно не перехватывает трафик самого смартфона (`OUTPUT`) и не вешает `routing_mark` на исходящие пакеты `sing-box`. На Android `netd` маршрутизирует исходящий трафик через `ip rule` с проверкой младших бит `fwmark`, поэтому отказ от `routing_mark` избавляет от обрывов сети и даёт стабильную работу поверх мобильного интернета и локальных VPN-туннелей.
+
+## Требования
+
+* Root-менеджер: **Magisk**, **KernelSU** или **APatch**.
+* Архитектура процессора: `arm64-v8a` или `armeabi-v7a`.
+* Поддержка **`xt_TPROXY`** в ядре Android (проверяется автоматически при установке модуля).
+* Termux и сторонние пакеты для работы **не требуются**, все скрипты написаны под системный `/system/bin/sh`.
+
+## Установка
+
+1. Скачайте готовый архив `android-tproxy-gateway-vX.X.X-android-<arch>.zip` на странице [Releases](https://github.com/Topalishro12/android-tproxy-gateway/releases). В релиз уже встроены актуальный бинарник `sing-box`, база `adguard.srs` и статика веб-панели MetaCubeXD.
+2. Откройте Magisk, KernelSU или APatch, перейдите в раздел модулей и выберите **Установить из хранилища**.
+3. Во время установки обратите внимание на вывод в терминале: установщик проверит поддержку `xt_TPROXY` и выведет автоматически сгенерированный пароль **`CLASH_SECRET`** для веб-панели (он также сохраняется в `/data/adb/tproxy-gateway/settings.conf`).
+4. Перезагрузите устройство и включите точку доступа Wi-Fi или USB-модем.
+
+> Если ранее на телефоне использовались ручные скрипты TPROXY или модули вроде `box_for_root`, отключите их перед установкой, чтобы избежать конфликтов по портам и правилам `iptables`.
+
+## Настройка
+
+Все пользовательские конфиги хранятся в `/data/adb/tproxy-gateway/` и сохраняются при обновлении модуля.
+
+### Основные параметры (`settings.conf`)
+
+Файл: `/data/adb/tproxy-gateway/settings.conf`
+
+| Переменная | По умолчанию | Описание |
+| :--- | :--- | :--- |
+| `TPROXY_PORT` | `12345` | Локальный порт TPROXY для `sing-box` |
+| `DNS_PORT` | `1053` | Локальный порт перехвата DNS |
+| `CLASH_PORT` | `9090` | Порт веб-панели MetaCubeXD (`clash_api`) |
+| `CLASH_SECRET` | *(авто)* | Пароль доступа к веб-панели |
+| `DOH_PROVIDER` | `quad9` | Провайдер DoH: `quad9`, `yandex` или `cloudflare` |
+| `ENABLE_KILLSWITCH` | `1` | Блокировка прямого `FORWARD` (IPv4/IPv6) мимо TPROXY |
+| `BLOCK_EXTERNAL_PORTS` | `1` | Закрытие портов `9090` и `1053` со стороны WAN и `tun+` |
+| `GO_MEM_LIMIT` | `96MiB` | Лимит памяти для рантайма Go (`GOMEMLIMIT`) |
+| `LOG_LEVEL` | `error` | Уровень логирования `sing-box` |
+| `LOG_MAX_KB` | `512` | Максимальный размер лога в КБ до обрезки |
+| `WATCHDOG_INTERVAL` | `30` | Интервал проверки состояния процесса и правил (сек.) |
+
+### Белый список доменов (`whitelist.txt`)
+
+Файл: `/data/adb/tproxy-gateway/whitelist.txt`
+
+Укажите по одному домену на строку (поддерживаются комментарии через `#`). Правила белого списка имеют приоритет над `adguard.srs` как на этапе DNS, так и на этапе маршрутизации. По умолчанию в список уже добавлены `connectivitycheck.gstatic.com` (чтобы Android-клиенты не показывали предупреждение об отсутствии интернета) и домены Google Gemini.
+
+После любого изменения `settings.conf` или `whitelist.txt` примените настройки командой перезапуска:
+
+```sh
+su -c "/system/bin/sh /data/adb/modules/android-tproxy-gateway/scripts/router.sh start"
+```
+
+## Веб-панель MetaCubeXD
+
+Подключитесь к точке доступа роутера и откройте в браузере:
+
+```text
+http://<IP_роутера>:9090/ui
+```
+
+В качестве секретного ключа введите значение `CLASH_SECRET` из `/data/adb/tproxy-gateway/settings.conf`. Посмотреть текущий пароль с телефона можно командой:
+
+```sh
+su -c "grep CLASH_SECRET /data/adb/tproxy-gateway/settings.conf"
+```
+
+## Управление через терминал
+
+Скрипт управления расположен по пути `/data/adb/modules/android-tproxy-gateway/scripts/router.sh` (требуются права `root`):
+
+* `start` — пересобирает `config.json` из `settings.conf` и `whitelist.txt`, проверяет конфиг, перезапускает `sing-box`, применяет правила `iptables` и запускает `watchdog`.
+* `stop` — останавливает `sing-box` и `watchdog`, полностью очищает созданные цепочки `iptables`/`ip6tables` и правила маршрутизации таблицы `100`.
+* `restart` — полная остановка и повторный запуск шлюза.
+* `status` — выводит состояние процесса, портов и правил.
+
+## Проверка работы и маскировки
+
+### Со стороны подключённого клиента (ноутбук / ПК)
+
+```bash
+# 1. Проверка Kill-Switch: ICMP не идёт в TPROXY и должен блокироваться (100% потерь)
+ping -4 -c 2 -W 2 77.88.8.8
+
+# 2. Проверка рабочего трафика через TPROXY (должен вернуться HTTP 200)
+curl -4 -I --max-time 5 https://example.com
+
+# 3. Проверка отсутствия утечек IPv6 (должно вывести NO_IPV6_LEAK)
+curl -6 -I --max-time 3 https://example.com || echo "NO_IPV6_LEAK"
+```
+
+### Со стороны телефона-роутера (`root`)
+
+```sh
+# Системные флаги маскировки (ожидаемый вывод: 64, 0, 1)
+cat /proc/sys/net/ipv4/ip_default_ttl
+settings get global tether_dun_required
+settings get global tether_offload_disabled
+
+# Рост счётчиков перехваченного трафика TPROXY
+iptables -w -t mangle -L -v -n | grep TPROXY
+
+# Проверка защиты портов веб-панели и DNS от внешней сети
+iptables -w -S GW_INPUT
+```
+
+## Рекомендации для режима 24/7
+
+* **Защита аккумулятора.** Если телефон постоянно подключён к зарядке, установите модуль [ACC (Advanced Charging Controller)](https://github.com/VR-25/acc) и ограничьте заряд диапазоном 40–60%, чтобы батарея не вздулась.
+* **Автоотключение точки доступа.** В настройках Android (*Сеть и интернет -> Точка доступа и модем -> Точка доступа Wi-Fi*) отключите опцию автоматического выключения точки доступа при отсутствии клиентов.
+
+## Частые вопросы и диагностика
+
+**Как пустить трафик всех подключённых устройств через VPN?**
+Просто установите и включите любой VPN-клиент на самом телефоне-роутере. Модуль перехватывает клиентский трафик в `sing-box`, после чего исходящие соединения `sing-box` попадают в системный VPN-туннель Android. Если нужно проксировать только клиентов, в самом VPN-приложении ничего специально менять не требуется.
+
+**На клиентах пропал интернет, хотя на самом роутере он есть.**
+Проверьте, не блокирует ли ваш мобильный оператор сервер Quad9 (`9.9.9.9`). Попробуйте поменять `DOH_PROVIDER="quad9"` на `DOH_PROVIDER="yandex"` или `"cloudflare"` в `/data/adb/tproxy-gateway/settings.conf` и выполните `router.sh start`.
+
+**Не открывается конкретный сайт или сервис (например, встроенный VPN браузера).**
+Откройте вкладку **Соединения** в веб-панели MetaCubeXD и проверьте, нет ли строк со статусом `reject` по правилу `adguard`. Нужные домены добавьте в `/data/adb/tproxy-gateway/whitelist.txt` и перезапустите шлюз.
+
+**Где смотреть логи при проблемах?**
+Логи работы хранятся в `/data/adb/tproxy-gateway/logs/` (`sing-box.log` и `router.log`). Для ручной проверки валидности сгенерированного конфига выполните:
+
+```sh
+su -c "/data/adb/modules/android-tproxy-gateway/bin/sing-box check -c /data/adb/tproxy-gateway/config.json"
+```
+
+## Сборка
+
+Сборка релизного `.zip` автоматизирована через GitHub Actions (`.github/workflows/release.yml`). При публикации нового тега `v*` workflow автоматически скачивает актуальные релизы `sing-box` (`arm64`/`arm`), `geosite-category-ads-all.srs` (`adguard.srs`) и интерфейс `MetaCubeXD`, упаковывает их вместе с файлами из каталога `module/` и прикрепляет готовый архив к релизу.
 
 ## Лицензия
 
-[MIT](LICENSE)
+Проект распространяется под лицензией [MIT](LICENSE).
