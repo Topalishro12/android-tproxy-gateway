@@ -163,3 +163,5 @@ su -c "/data/adb/modules/android-tproxy-gateway/bin/sing-box check -c /data/adb/
 ## Лицензия
 
 Проект распространяется под лицензией [MIT](LICENSE).
+
+##  «Документация и рефакторинг скриптов выполнены при поддержке AI-ассистента»
