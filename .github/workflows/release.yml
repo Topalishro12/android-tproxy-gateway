@@ -1,0 +1,151 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      singbox_version:
+        description: 'sing-box tag (leave empty for latest, e.g. v1.14.11)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Magisk/KSU/APatch packages
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate shell scripts
+        run: |
+          sh -n module/META-INF/com/google/android/update-binary
+          sh -n module/customize.sh
+          sh -n module/service.sh
+          sh -n module/uninstall.sh
+          sh -n module/scripts/router.sh
+          sh -n module/scripts/watchdog.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -s sh -e SC1090,SC1091,SC2034 \
+              module/customize.sh \
+              module/service.sh \
+              module/uninstall.sh \
+              module/scripts/router.sh \
+              module/scripts/watchdog.sh || true
+          fi
+
+      - name: Resolve versions
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SB_VER: ${{ github.event.inputs.singbox_version }}
+        run: |
+          if [ -n "$INPUT_SB_VER" ]; then
+            SB_TAG="$INPUT_SB_VER"
+          else
+            SB_TAG="$(curl -fsSL https://api.github.com/repos/SagerNet/sing-box/releases/latest \
+              | python3 -c 'import sys, json; print(json.load(sys.stdin)["tag_name"])')"
+          fi
+          SB_NUM="${SB_TAG#v}"
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            MOD_TAG="${GITHUB_REF_NAME}"
+          else
+            MOD_TAG="$(grep '^version=' module/module.prop | cut -d= -f2)"
+          fi
+
+          echo "sb_tag=${SB_TAG}" >> "$GITHUB_OUTPUT"
+          echo "sb_num=${SB_NUM}" >> "$GITHUB_OUTPUT"
+          echo "mod_tag=${MOD_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Module tag: ${MOD_TAG}, sing-box tag: ${SB_TAG}"
+
+      - name: Update module.prop version on tag builds
+        if: github.ref_type == 'tag'
+        run: |
+          TAG="${{ steps.ver.outputs.mod_tag }}"
+          VER_NUM="${TAG#v}"
+          CODE="$(python3 -c "
+          import re, sys
+          parts = [int(x) for x in re.findall(r'\d+', sys.argv[1])[:3]]
+          while len(parts) < 3:
+              parts.append(0)
+          print(parts[0]*10000 + parts[1]*100 + parts[2])
+          " "$VER_NUM")"
+          sed -i "s/^version=.*/version=${TAG}/" module/module.prop
+          sed -i "s/^versionCode=.*/versionCode=${CODE}/" module/module.prop
+
+      - name: Download adguard.srs and MetaCubeXD static UI
+        run: |
+          rm -rf tmp_assets module/rules module/ui
+          mkdir -p tmp_assets module/rules module/ui
+
+          echo "=== Downloading adguard.srs (geosite-category-ads-all.srs) ==="
+          curl -fsSL -o module/rules/adguard.srs \
+            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
+          test -s module/rules/adguard.srs
+
+          echo "=== Downloading MetaCubeXD (gh-pages) ==="
+          curl -fsSL -o tmp_assets/metacubexd.tar.gz \
+            "https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.tar.gz"
+          tar -xzf tmp_assets/metacubexd.tar.gz -C module/ui --strip-components=1
+          test -s module/ui/index.html
+
+          ls -lh module/rules/adguard.srs module/ui/index.html
+
+      - name: Download sing-box and build zip packages
+        run: |
+          SB_TAG="${{ steps.ver.outputs.sb_tag }}"
+          SB_NUM="${{ steps.ver.outputs.sb_num }}"
+          MOD_TAG="${{ steps.ver.outputs.mod_tag }}"
+
+          mkdir -p dist
+
+          for arch in arm64 arm; do
+            echo "=== Building android-${arch} ==="
+            TARBALL="sing-box-${SB_NUM}-android-${arch}.tar.gz"
+            URL="https://github.com/SagerNet/sing-box/releases/download/${SB_TAG}/${TARBALL}"
+
+            rm -rf tmp_sb module/bin
+            mkdir -p tmp_sb module/bin
+
+            curl -fsSL -o "tmp_sb/${TARBALL}" "$URL"
+            tar -xzf "tmp_sb/${TARBALL}" -C tmp_sb
+            mv "tmp_sb/sing-box-${SB_NUM}-android-${arch}/sing-box" module/bin/sing-box
+            chmod 0755 module/bin/sing-box
+
+            OUT_ZIP="dist/android-tproxy-gateway-${MOD_TAG}-android-${arch}.zip"
+            (cd module && zip -r9 "../${OUT_ZIP}" . -x '*.git*')
+            echo "Built ${OUT_ZIP}"
+          done
+
+          rm -rf tmp_sb tmp_assets module/bin module/rules module/ui
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-tproxy-gateway-${{ steps.ver.outputs.mod_tag }}
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            Bundled with:
+            - `sing-box` **${{ steps.ver.outputs.sb_tag }}**
+            - `adguard.srs` (`SagerNet/sing-geosite` `geosite-category-ads-all.srs`)
+            - **MetaCubeXD** (`MetaCubeX/metacubexd` `gh-pages`)
+
+            ### Packages
+            - `android-tproxy-gateway-${{ steps.ver.outputs.mod_tag }}-android-arm64.zip` — `arm64-v8a` (recommended)
+            - `android-tproxy-gateway-${{ steps.ver.outputs.mod_tag }}-android-arm.zip` — `armeabi-v7a`

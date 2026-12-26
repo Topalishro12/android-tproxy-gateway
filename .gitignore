@@ -1,0 +1,21 @@
+# Downloaded binaries & generated assets (bundled during local build or GitHub Actions)
+module/bin/
+module/rules/
+module/ui/
+*.tar.gz
+*.zip
+SHA256SUMS.txt
+dist/
+tmp_sb/
+tmp_assets/
+
+# Local runtime / sensitive configs
+config.json
+*.log
+
+# OS / editor metadata
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~

@@ -1,0 +1,19 @@
+# Домены-исключения (обходят блокировку рекламы adguard.srs в DNS и route)
+# По одному домену на строку; строки с # и пустые строки игнорируются.
+
+# Проверка наличия интернета на Android-клиентах
+connectivitycheck.gstatic.com
+
+# Google Gemini / AI Studio
+gemini.google.com
+aistudio.google.com
+generativelanguage.googleapis.com
+alkalicore-pa.clients6.google.com
+alkalimakersuite-pa.clients6.google.com
+webchannel-alkalimakersuite-pa.clients6.google.com
+ogads-pa.clients6.google.com
+waa-pa.clients6.google.com
+signaler-pa.clients6.google.com
+proactivebackend-pa.googleapis.com
+jnn-pa.googleapis.com
+ogs.google.com
