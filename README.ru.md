@@ -96,6 +96,8 @@ http://<IP_роутера>:9090/ui
 su -c "grep CLASH_SECRET /data/adb/tproxy-gateway/settings.conf"
 ```
 
+![Веб-панель MetaCubeXD](images/MetaCubeXD.png)
+
 ## Управление через терминал
 
 Скрипт управления расположен по пути `/data/adb/modules/android-tproxy-gateway/scripts/router.sh` (требуются права `root`):

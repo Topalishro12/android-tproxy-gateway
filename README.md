@@ -96,6 +96,8 @@ Enter the value of `CLASH_SECRET` from `/data/adb/tproxy-gateway/settings.conf` 
 su -c "grep CLASH_SECRET /data/adb/tproxy-gateway/settings.conf"
 ```
 
+![MetaCubeXD Web Panel](images/MetaCubeXD.png)
+
 ## Terminal Management
 
 The control script is located at `/data/adb/modules/android-tproxy-gateway/scripts/router.sh` (`root` required):
