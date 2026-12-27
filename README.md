@@ -1,3 +1,5 @@
+**Русский** | [English](README.en.md)
+
 # Android TPROXY Gateway
 
 Модуль для Magisk, KernelSU и APatch, который превращает рутованный Android-смартфон в автономный 24/7 LTE-роутер на базе `sing-box` в режиме `TPROXY`.
