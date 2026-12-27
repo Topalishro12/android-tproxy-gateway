@@ -165,3 +165,5 @@ Release `.zip` builds are automated via GitHub Actions (`.github/workflows/relea
 ## License
 
 This project is licensed under the [MIT](LICENSE) License.
+
+*Documentation and script refactoring were assisted by an AI assistant.*
